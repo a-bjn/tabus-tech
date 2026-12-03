@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import { gsap, NO_MOTION, useGSAP } from "@/lib/gsap";
+import { whenVisible } from "@/lib/perf";
 
 const PHASES = [
   { n: "01", label: "Proiectare", text: "Releveu, calcul de sarcină, scheme monofilare și dimensionarea protecțiilor." },
@@ -43,7 +44,8 @@ export default function HeroScene() {
       const el = root.current!;
       const mm = gsap.matchMedia();
 
-      mm.add(NO_MOTION, () => {
+      // the scene is only shown from the xl breakpoint up, so don't animate it anywhere else
+      mm.add(`${NO_MOTION} and (min-width: 1280px)`, () => {
         const pills = gsap.utils.toArray<HTMLElement>(".hs-pill");
         const cap = el.querySelector<HTMLElement>(".hs-cap")!;
         const step = el.querySelector<HTMLElement>(".hs-step")!;
@@ -168,9 +170,29 @@ export default function HeroScene() {
           .to(".hs-scene", { autoAlpha: 0, duration: 0.6 }, 15.4);
 
         /* start once the loader is gone */
-        const play = () => tl.play(0);
+        let started = false;
+        let visible = true;
+        const play = () => {
+          started = true;
+          if (visible) tl.play(0);
+        };
         if (document.documentElement.dataset.ready) play();
         else window.addEventListener("tabtech:ready", play, { once: true });
+
+        /* pause every loop while the hero is off-screen (saves battery and keeps scrolling smooth) */
+        let spinWasOn = false;
+        const stopVisibility = whenVisible(el, (on) => {
+          visible = on;
+          if (!on) {
+            spinWasOn = !spin.paused();
+            [tl, spin, flow, blink].forEach((a) => a.pause());
+          } else {
+            flow.play();
+            blink.play();
+            if (started) tl.play();
+            if (spinWasOn) spin.play();
+          }
+        });
 
         /* click a phase to jump to it */
         const onPill = (e: Event) => {
@@ -183,6 +205,7 @@ export default function HeroScene() {
         pills.forEach((p) => p.addEventListener("click", onPill));
 
         return () => {
+          stopVisibility();
           window.removeEventListener("tabtech:ready", play);
           pills.forEach((p) => p.removeEventListener("click", onPill));
           tl.kill();

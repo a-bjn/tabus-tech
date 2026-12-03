@@ -131,12 +131,27 @@ export default function Loader() {
   useGSAP(
     () => {
       const html = document.documentElement;
+      let done = false;
       const finish = () => {
+        if (done) return;
+        done = true;
         html.classList.remove("is-loading");
         html.dataset.ready = "true";
         window.dispatchEvent(new Event("tabtech:ready"));
-        ScrollTrigger.refresh();
+        try {
+          ScrollTrigger.refresh();
+        } catch {
+          /* ignore */
+        }
       };
+
+      // Watchdog: whatever goes wrong (slow phone, odd WebView, throttled timers), the intro
+      // must never keep the site hostage. The CSS rule `.ld-root` has a second, JS-free failsafe.
+      const watchdog = window.setTimeout(() => {
+        if (done) return;
+        if (root.current) root.current.style.display = "none";
+        finish();
+      }, 7000);
 
       const mm = gsap.matchMedia();
 
@@ -203,15 +218,16 @@ export default function Loader() {
         render();
 
         const p = { v: 0 };
-        const tl = gsap.timeline({ onComplete: finish });
+        // one redraw per frame for the whole timeline (instead of one per concurrent tween)
+        const tl = gsap.timeline({ onComplete: finish, onUpdate: render });
 
         tl.from(".ld-fade", { autoAlpha: 0, y: 20, duration: 0.6, stagger: 0.08, ease: "power3.out" }, 0)
           // 1. both walk in, with a little step bounce (5 steps)
-          .to(S, { cx: 305, duration: 1.0, ease: "power2.out", onUpdate: render }, 0.25)
-          .to(S, { wx: 495, duration: 1.0, ease: "power2.out", onUpdate: render }, 0.25)
-          .to(S, { phase: Math.PI * 4, duration: 1.0, ease: "power1.out", onUpdate: render }, 0.25)
+          .to(S, { cx: 305, duration: 1.0, ease: "power2.out" }, 0.25)
+          .to(S, { wx: 495, duration: 1.0, ease: "power2.out" }, 0.25)
+          .to(S, { phase: Math.PI * 4, duration: 1.0, ease: "power1.out" }, 0.25)
           // 2. reach out and meet in the middle
-          .to(S, { r: 1, duration: 0.5, ease: "power2.inOut", onUpdate: render }, 1.4)
+          .to(S, { r: 1, duration: 0.5, ease: "power2.inOut" }, 1.4)
           // 3. the deal: faces light up, badge and sparks pop
           .to(".face-neutral", { autoAlpha: 0, duration: 0.1 }, 1.9)
           .to(".face-happy", { autoAlpha: 1, duration: 0.2 }, 1.9)
@@ -231,11 +247,11 @@ export default function Loader() {
           .to(".spark", { autoAlpha: 0, scale: 0.4, duration: 0.35, stagger: 0.04, ease: "power2.in" }, 2.65)
           .to(".ld-deal", { autoAlpha: 1, y: 0, duration: 0.5, ease: "power3.out" }, 2.15)
           // 4. firm handshake: three pumps
-          .to(S, { py: -14, duration: 0.16, ease: "sine.inOut", onUpdate: render }, 2.0)
-          .to(S, { py: 10, duration: 0.2, ease: "sine.inOut", onUpdate: render }, ">")
-          .to(S, { py: -12, duration: 0.2, ease: "sine.inOut", onUpdate: render }, ">")
-          .to(S, { py: 8, duration: 0.2, ease: "sine.inOut", onUpdate: render }, ">")
-          .to(S, { py: 0, duration: 0.22, ease: "sine.out", onUpdate: render }, ">")
+          .to(S, { py: -14, duration: 0.16, ease: "sine.inOut" }, 2.0)
+          .to(S, { py: 10, duration: 0.2, ease: "sine.inOut" }, ">")
+          .to(S, { py: -12, duration: 0.2, ease: "sine.inOut" }, ">")
+          .to(S, { py: 8, duration: 0.2, ease: "sine.inOut" }, ">")
+          .to(S, { py: 0, duration: 0.22, ease: "sine.out" }, ">")
           // progress counter follows the whole story
           .to(
             p,
@@ -259,7 +275,10 @@ export default function Loader() {
         };
       });
 
-      return () => mm.revert();
+      return () => {
+        window.clearTimeout(watchdog);
+        mm.revert();
+      };
     },
     { scope: root },
   );
@@ -267,7 +286,7 @@ export default function Loader() {
   return (
     <div
       ref={root}
-      className="fixed inset-0 z-[100] flex flex-col justify-between bg-ink px-6 py-8 sm:px-12"
+      className="ld-root fixed inset-0 z-[100] flex flex-col justify-between bg-ink px-6 py-8 sm:px-12"
       aria-hidden
     >
       <div className="ld-fade flex items-center justify-between">

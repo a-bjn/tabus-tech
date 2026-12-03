@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { gsap, NO_MOTION, useGSAP } from "@/lib/gsap";
 import { CAMERAS } from "@/data/site";
+import { isLowPower, whenVisible } from "@/lib/perf";
 
 type SceneId = (typeof CAMERAS)[number]["scene"];
 
@@ -77,25 +78,34 @@ function Scene({ scene }: { scene: SceneId }) {
 function CameraView({
   cam,
   compact = false,
-  now,
 }: {
   cam: (typeof CAMERAS)[number];
   compact?: boolean;
-  now: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const conf = useRef<HTMLSpanElement>(null);
 
   useGSAP(
     () => {
+      // thumbnails stay still on weak devices: 5 animated feeds at once is the heaviest part of this block
+      if (compact && isLowPower()) return;
       const mm = gsap.matchMedia();
       mm.add(NO_MOTION, () => {
-        gsap.fromTo(".scan", { top: "-3%" }, { top: "103%", duration: 3.6, ease: "none", repeat: -1, delay: Math.random() * 2 });
-        const det = root.current!.querySelector(".det");
-        gsap.set(det, {
-          left: `${gsap.utils.random(15, 60)}%`,
-          top: `${gsap.utils.random(38, 62)}%`,
+        const el = root.current!;
+        const w = el.clientWidth;
+        const h = el.clientHeight;
+        // transforms only (GPU composited), never top/left, so nothing re-lays out while scanning
+        const scan = gsap.fromTo(
+          ".scan",
+          { yPercent: -3 },
+          { yPercent: 103, duration: 3.6, ease: "none", repeat: -1, delay: Math.random() * 2 },
+        );
+        const det = el.querySelector(".det");
+        const spot = () => ({
+          x: (gsap.utils.random(10, 68) / 100) * w,
+          y: (gsap.utils.random(36, 64) / 100) * h,
         });
+        gsap.set(det, spot());
         const tl = gsap.timeline({
           repeat: -1,
           onRepeat: () => {
@@ -104,12 +114,22 @@ function CameraView({
         });
         for (let i = 0; i < 4; i++) {
           tl.to(det, {
-            left: `${gsap.utils.random(10, 68)}%`,
-            top: `${gsap.utils.random(36, 64)}%`,
+            ...spot(),
             duration: gsap.utils.random(2.2, 3.8),
             ease: "sine.inOut",
           }).to({}, { duration: gsap.utils.random(0.3, 1) });
         }
+        // nothing moves while the monitor is scrolled out of view
+        const stop = whenVisible(el, (on) => {
+          if (on) {
+            scan.play();
+            tl.play();
+          } else {
+            scan.pause();
+            tl.pause();
+          }
+        });
+        return stop;
       });
       return () => mm.revert();
     },
@@ -119,10 +139,14 @@ function CameraView({
   return (
     <div ref={root} className="relative h-full w-full overflow-hidden bg-[#070b09]">
       <Scene scene={cam.scene} />
-      <div className="scan absolute inset-x-0 h-[2px] bg-volt/50 shadow-[0_0_18px_4px_rgba(212,255,58,0.35)]" />
+      {/* scan line: a full-height layer moved with a transform; the soft glow is a gradient, not a box-shadow */}
+      <div className="scan pointer-events-none absolute inset-x-0 top-0 h-full will-change-transform">
+        <div className="absolute inset-x-0 top-0 h-[2px] bg-volt/50" />
+        <div className="absolute inset-x-0 bottom-full h-10 bg-gradient-to-t from-volt/20 to-transparent" />
+      </div>
       <div
-        className="det absolute border border-volt"
-        style={{ width: compact ? "16%" : "13%", aspectRatio: "1 / 1.7", left: "35%", top: "45%" }}
+        className="det absolute left-0 top-0 border border-volt will-change-transform"
+        style={{ width: compact ? "16%" : "13%", aspectRatio: "1 / 1.7" }}
       >
         {!compact && (
           <span className="mono absolute -top-5 left-[-1px] whitespace-nowrap bg-volt px-1.5 py-0.5 text-[0.6rem] text-ink">
@@ -130,7 +154,6 @@ function CameraView({
           </span>
         )}
       </div>
-
       {/* chrome */}
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_55%,rgba(0,0,0,.65))]" />
       <div className="pointer-events-none absolute inset-0 opacity-[0.12] [background:repeating-linear-gradient(to_bottom,transparent_0_2px,#000_2px_3px)]" />
@@ -150,7 +173,7 @@ function CameraView({
       </div>
       {!compact && (
         <div className="mono absolute bottom-4 left-4 right-4 flex justify-between text-[0.6rem] text-bone/70 sm:bottom-5 sm:left-5 sm:right-5">
-          <span suppressHydrationWarning>{now}</span>
+          <span data-cam-time />
           <span>1080p · H.265</span>
         </div>
       )}
@@ -164,9 +187,11 @@ export default function CameraMonitor() {
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
-  const [now, setNow] = useState("");
 
+  // the clock is written straight into the DOM once a second: no React re-render of the 5 feeds
   useEffect(() => {
+    const el = root.current;
+    if (!el) return;
     const fmt = () =>
       new Date().toLocaleString("ro-RO", {
         day: "2-digit",
@@ -176,29 +201,43 @@ export default function CameraMonitor() {
         minute: "2-digit",
         second: "2-digit",
       });
-    const t = setInterval(() => setNow(fmt()), 500);
-    return () => clearInterval(t);
+    const tick = () => {
+      const s = fmt();
+      el.querySelectorAll("[data-cam-time]").forEach((n) => (n.textContent = s));
+    };
+    tick();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = whenVisible(el, (on) => {
+      clearInterval(timer);
+      if (on) {
+        tick();
+        timer = setInterval(tick, 1000);
+      }
+    });
+    return () => {
+      stop();
+      clearInterval(timer);
+    };
   }, []);
 
-  // channel-switch effect
+  // channel-switch effect (clip-path only: a filter on a live video-like layer is costly on Safari)
   useGSAP(
     () => {
       gsap.fromTo(
         stage.current,
-        { clipPath: "inset(0 0 100% 0)", filter: "brightness(2.2)" },
-        { clipPath: "inset(0 0 0% 0)", filter: "brightness(1)", duration: 0.55, ease: "power3.out", clearProps: "clipPath,filter" },
+        { clipPath: "inset(0 0 100% 0)" },
+        { clipPath: "inset(0 0 0% 0)", duration: 0.55, ease: "power3.out", clearProps: "clipPath" },
       );
     },
     { dependencies: [active], scope: root },
   );
-
   const cam = CAMERAS[active];
 
   return (
     <div ref={root} className="flex flex-col gap-3">
       <div className="overflow-hidden rounded-xl border border-line">
         <div ref={stage} className="aspect-video w-full">
-          <CameraView key={cam.id} cam={cam} now={now} />
+          <CameraView key={cam.id} cam={cam} />
         </div>
       </div>
       <div className="grid grid-cols-4 gap-3">
@@ -213,7 +252,7 @@ export default function CameraMonitor() {
               i === active ? "border-volt" : "border-line opacity-60 hover:opacity-100"
             }`}
           >
-            <CameraView cam={c} compact now={now} />
+            <CameraView cam={c} compact />
           </button>
         ))}
       </div>

@@ -145,7 +145,7 @@ export default function Lifecycle() {
             start: "top top",
             end: "+=340%",
             pin: true,
-            scrub: 0.7,
+            scrub: 0.5,
             anticipatePin: 1,
           },
         });
@@ -260,7 +260,17 @@ export default function Lifecycle() {
                 />
               ))}
 
-              {/* energised traces, drawn as you scroll */}
+              {/* energised traces, drawn as you scroll. The glow is a wide translucent stroke
+                  instead of an SVG filter: filters are re-rasterised every frame (slow on Safari / phones). */}
+              <path
+                className="proc-drawn"
+                d={LANE_PATHS[1]}
+                stroke="var(--volt)"
+                strokeOpacity={0.16}
+                strokeWidth={11}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
               {LANE_PATHS.map((d, i) => (
                 <path
                   key={`on-${d}`}
@@ -270,7 +280,6 @@ export default function Lifecycle() {
                   strokeOpacity={i === 1 ? 1 : 0.5}
                   strokeWidth={i === 1 ? 2.6 : 2}
                   strokeLinejoin="round"
-                  style={i === 1 ? { filter: "drop-shadow(0 0 7px rgba(212,255,58,.65))" } : undefined}
                 />
               ))}
 

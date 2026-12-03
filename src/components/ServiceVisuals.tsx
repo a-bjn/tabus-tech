@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { gsap, NO_MOTION, useGSAP } from "@/lib/gsap";
+import { whenVisible } from "@/lib/perf";
 import CameraMonitor from "./CameraMonitor";
 
 const ALERT = "#ff5a36";
@@ -15,9 +16,23 @@ const TEXT = {
 } as const;
 
 /** Shared frame for the schematic-style service demos. */
-function Frame({ label, children }: { label: string; children: ReactNode }) {
+type VisibleCb = MutableRefObject<((visible: boolean) => void) | null>;
+
+function Frame({ label, children, visibleCb }: { label: string; children: ReactNode; visibleCb?: VisibleCb }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // pause CSS animations (data-paused) and let the visual pause its own loops while off-screen
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    return whenVisible(el, (on) => {
+      el.dataset.paused = on ? "false" : "true";
+      visibleCb?.current?.(on);
+    });
+  }, [visibleCb]);
+
   return (
-    <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-line bg-ink-2 text-volt">
+    <div ref={ref} className="sv-frame relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-line bg-ink-2 text-volt">
       <div
         className="absolute inset-0 opacity-[0.07]"
         style={{
@@ -44,17 +59,27 @@ function Frame({ label, children }: { label: string; children: ReactNode }) {
 /* ------------------------------------------------------------------ */
 function ElectricVisual() {
   const amps = useRef<SVGTextElement>(null);
+  const visibleCb: VisibleCb = useRef(null);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const t = setInterval(() => {
+    let t: ReturnType<typeof setInterval> | undefined;
+    const run = () => {
       if (amps.current) amps.current.textContent = `TG · ${(17 + Math.random() * 3).toFixed(1).replace(".", ",")} A`;
-    }, 900);
-    return () => clearInterval(t);
+    };
+    // the readout only updates while the diagram is on screen
+    visibleCb.current = (on) => {
+      clearInterval(t);
+      if (on) t = setInterval(run, 1100);
+    };
+    return () => {
+      visibleCb.current = null;
+      clearInterval(t);
+    };
   }, []);
 
   return (
-    <Frame label="Schemă monofilară">
+    <Frame label="Schemă monofilară" visibleCb={visibleCb}>
       {/* source */}
       <circle cx="200" cy="52" r="9" />
       <circle cx="200" cy="64" r="9" />
@@ -112,6 +137,7 @@ const MX = (i: number) => 32 + i * 74;
 
 function ProtectionVisual() {
   const root = useRef<SVGGElement>(null);
+  const visibleCb: VisibleCb = useRef(null);
 
   useGSAP(
     () => {
@@ -142,14 +168,18 @@ function ProtectionVisual() {
           .set(".pv-flow-2", { autoAlpha: 1 }, 5.2)
           .call(say("REARMAT"), undefined, 5.2)
           .to({}, { duration: 1.2 }, 5.4);
+        visibleCb.current = (on) => tl.paused(!on);
       });
-      return () => mm.revert();
+      return () => {
+        visibleCb.current = null;
+        mm.revert();
+      };
     },
     { scope: root },
   );
 
   return (
-    <Frame label="Protecții & selectivitate">
+    <Frame label="Protecții & selectivitate" visibleCb={visibleCb}>
       <g ref={root}>
         <path d="M18 56H382" strokeWidth="3" />
         <text x="20" y="46" {...TEXT} stroke="none">
@@ -188,6 +218,7 @@ function ProtectionVisual() {
 /* ------------------------------------------------------------------ */
 function AutomationVisual() {
   const root = useRef<SVGGElement>(null);
+  const visibleCb: VisibleCb = useRef(null);
 
   useGSAP(
     () => {
@@ -201,29 +232,43 @@ function AutomationVisual() {
         let n = 0;
         let hit = false;
 
+        const loops: gsap.core.Animation[] = [];
         boxes.forEach((b, i) => {
-          gsap.to(b, { x: 250, duration: 7.5, ease: "none", repeat: -1 }).progress(i / 3);
+          loops.push(gsap.to(b, { x: 250, duration: 7.5, ease: "none", repeat: -1 }).progress(i / 3));
         });
         // belt rollers
-        gsap.to(q(".au-roller"), { rotation: 360, transformOrigin: "50% 50%", duration: 1.6, ease: "none", repeat: -1 });
-        gsap.to(q(".au-run"), { opacity: 0.25, duration: 0.6, yoyo: true, repeat: -1, ease: "sine.inOut" });
+        loops.push(gsap.to(q(".au-roller"), { rotation: 360, transformOrigin: "50% 50%", duration: 1.6, ease: "none", repeat: -1 }));
+        loops.push(gsap.to(q(".au-run"), { opacity: 0.25, duration: 0.6, yoyo: true, repeat: -1, ease: "sine.inOut" }));
 
+        gsap.set(i0, { opacity: 0.2 });
+        gsap.set(beam, { opacity: 0.45 });
+
+        // the sensor is only re-styled when its state actually changes, not on every frame
         const tick = () => {
           // beam sits at x = 270 (viewBox); boxes are 26 wide, starting at x = 140
           const busy = boxes.some((b) => {
             const x = 140 + (gsap.getProperty(b, "x") as number);
             return x < 270 + 3 && x + 26 > 270 - 3;
           });
-          if (busy && !hit) {
+          if (busy === hit) return;
+          hit = busy;
+          if (busy) {
             n += 1;
             count.textContent = `PIESE ${String(n % 1000).padStart(3, "0")}`;
           }
-          hit = busy;
           gsap.set(i0, { opacity: busy ? 1 : 0.2 });
           gsap.set(beam, { opacity: busy ? 1 : 0.45 });
         };
         gsap.ticker.add(tick);
-        return () => gsap.ticker.remove(tick);
+        visibleCb.current = (on) => {
+          loops.forEach((a) => a.paused(!on));
+          gsap.ticker.remove(tick);
+          if (on) gsap.ticker.add(tick);
+        };
+        return () => {
+          visibleCb.current = null;
+          gsap.ticker.remove(tick);
+        };
       });
       return () => mm.revert();
     },
@@ -231,7 +276,7 @@ function AutomationVisual() {
   );
 
   return (
-    <Frame label="Automatizare · PLC">
+    <Frame label="Automatizare · PLC" visibleCb={visibleCb}>
       <g ref={root}>
         {/* PLC */}
         <rect x="24" y="38" width="100" height="128" rx="4" />

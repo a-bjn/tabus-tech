@@ -2,6 +2,7 @@
 
 import { useRef } from "react";
 import { gsap, NO_MOTION, scrollToId, useGSAP } from "@/lib/gsap";
+import { hasFinePointer, isLowPower } from "@/lib/perf";
 import { Magnetic } from "./Motion";
 import HeroScene from "./HeroScene";
 
@@ -54,35 +55,49 @@ export default function Hero() {
         if (document.documentElement.dataset.ready) play();
         else window.addEventListener("tabtech:ready", play, { once: true });
 
-        /* ---------- cursor: glow, card tilt ---------- */
-        const fine = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-        const target = { x: el.clientWidth * 0.7, y: el.clientHeight * 0.4 };
-        const cur = { ...target };
+        /* ---------- cursor: glow, card tilt (mouse only, off on weak devices) ---------- */
+        const cursorFx = hasFinePointer() && !isLowPower();
+        const glow = el.querySelector<HTMLElement>(".field-glow");
+        let removeCursorFx = () => {};
 
-        const onMove = (e: PointerEvent) => {
-          const r = el.getBoundingClientRect();
-          target.x = e.clientX - r.left;
-          target.y = e.clientY - r.top;
-        };
-        if (fine) el.addEventListener("pointermove", onMove);
+        if (cursorFx && glow) {
+          const target = { x: el.clientWidth * 0.7, y: el.clientHeight * 0.4 };
+          const cur = { ...target };
+          let running = false;
 
-        const rotX = gsap.quickTo(".hero-card", "rotationX", { duration: 0.8, ease: "power3.out" });
-        const rotY = gsap.quickTo(".hero-card", "rotationY", { duration: 0.8, ease: "power3.out" });
+          // the ticker only runs while the glow is still catching up with the pointer
+          const tick = () => {
+            cur.x += (target.x - cur.x) * 0.14;
+            cur.y += (target.y - cur.y) * 0.14;
+            glow.style.setProperty("--mx", `${cur.x.toFixed(1)}px`);
+            glow.style.setProperty("--my", `${cur.y.toFixed(1)}px`);
+            if (Math.abs(target.x - cur.x) < 0.4 && Math.abs(target.y - cur.y) < 0.4) {
+              gsap.ticker.remove(tick);
+              running = false;
+            }
+          };
 
-        const tick = () => {
-          cur.x += (target.x - cur.x) * 0.12;
-          cur.y += (target.y - cur.y) * 0.12;
-          el.style.setProperty("--mx", `${cur.x}px`);
-          el.style.setProperty("--my", `${cur.y}px`);
-        };
-        gsap.ticker.add(tick);
+          const rotX = gsap.quickTo(".hero-card", "rotationX", { duration: 0.8, ease: "power3.out" });
+          const rotY = gsap.quickTo(".hero-card", "rotationY", { duration: 0.8, ease: "power3.out" });
 
-        const onCardMove = (e: PointerEvent) => {
-          const r = el.getBoundingClientRect();
-          rotY(((e.clientX - r.left) / r.width - 0.5) * 16);
-          rotX(-((e.clientY - r.top) / r.height - 0.5) * 12);
-        };
-        if (fine) el.addEventListener("pointermove", onCardMove);
+          const onMove = (e: PointerEvent) => {
+            const r = el.getBoundingClientRect();
+            target.x = e.clientX - r.left;
+            target.y = e.clientY - r.top;
+            if (!running) {
+              running = true;
+              gsap.ticker.add(tick);
+            }
+            rotY((target.x / r.width - 0.5) * 16);
+            rotX(-(target.y / r.height - 0.5) * 12);
+          };
+          el.addEventListener("pointermove", onMove, { passive: true });
+
+          removeCursorFx = () => {
+            el.removeEventListener("pointermove", onMove);
+            gsap.ticker.remove(tick);
+          };
+        }
 
         /* ---------- scroll: content drifts away ---------- */
         gsap.to(".hero-content", {
@@ -98,9 +113,7 @@ export default function Hero() {
         });
 
         return () => {
-          gsap.ticker.remove(tick);
-          el.removeEventListener("pointermove", onMove);
-          el.removeEventListener("pointermove", onCardMove);
+          removeCursorFx();
           window.removeEventListener("tabtech:ready", play);
         };
       });
@@ -115,7 +128,6 @@ export default function Hero() {
       id="top"
       ref={root}
       className="relative isolate min-h-[100svh] overflow-hidden"
-      style={{ ["--mx" as string]: "70%", ["--my" as string]: "40%" }}
     >
       <CircuitField />
 

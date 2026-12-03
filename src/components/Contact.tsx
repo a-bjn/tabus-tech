@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { gsap, NO_MOTION, ScrollTrigger, useGSAP } from "@/lib/gsap";
+import { gsap, NO_MOTION, useGSAP } from "@/lib/gsap";
 import { CONTACT_TOPICS, SITE } from "@/data/site";
 import { Magnetic, Reveal, useFadeIn } from "./Motion";
 
@@ -22,7 +22,6 @@ export default function Contact() {
           ease: "none",
           scrollTrigger: { trigger: root.current, start: "top bottom", end: "bottom top", scrub: true },
         });
-        ScrollTrigger.refresh();
       });
       return () => mm.revert();
     },

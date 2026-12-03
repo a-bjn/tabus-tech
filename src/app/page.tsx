@@ -1,3 +1,4 @@
+import Perf from "@/components/Perf";
 import Loader from "@/components/Loader";
 import PromoBanner from "@/components/PromoBanner";
 import Nav from "@/components/Nav";
@@ -12,6 +13,7 @@ import Footer from "@/components/Footer";
 export default function Home() {
   return (
     <div className="site-with-promo">
+      <Perf />
       <PromoBanner />
       <Loader />
       <Nav />

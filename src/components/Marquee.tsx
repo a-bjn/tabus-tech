@@ -18,22 +18,28 @@ export default function Marquee() {
           ease: "none",
           repeat: -1,
         });
-        // scroll velocity speeds the strip up (and reverses with direction)
+        // scroll velocity speeds the strip up (and reverses with direction).
+        // One reusable quickTo instead of a new tween on every scroll event.
+        const speed = gsap.quickTo(tween, "timeScale", { duration: 0.35, ease: "power2.out" });
         ScrollTrigger.create({
           start: 0,
           end: "max",
           onUpdate: (self) => {
             const v = gsap.utils.clamp(-3000, 3000, self.getVelocity());
-            gsap.to(tween, {
-              timeScale: self.direction * (1 + Math.abs(v) / 350),
-              duration: 0.2,
-              overwrite: true,
-              onComplete: () => {
-                gsap.to(tween, { timeScale: 1, duration: 1.2, ease: "power2.out" });
-              },
-            });
+            speed(self.direction * (1 + Math.abs(v) / 350));
           },
         });
+        const settle = () => speed(1);
+        ScrollTrigger.addEventListener("scrollEnd", settle);
+
+        // no need to move the strip while it is off-screen
+        ScrollTrigger.create({
+          trigger: root.current,
+          start: "top bottom",
+          end: "bottom top",
+          onToggle: (self) => (self.isActive ? tween.play() : tween.pause()),
+        });
+        return () => ScrollTrigger.removeEventListener("scrollEnd", settle);
       });
       return () => mm.revert();
     },
